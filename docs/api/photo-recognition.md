@@ -2,6 +2,10 @@
 
 Node endpoints require the existing `ff_session` cookie and same-origin writes. Acting user IDs always come from the authenticated server context. Errors use `{ "error": { "code": "...", "message": "..." } }`.
 
+## GET /api/recognition/health
+
+Authenticated availability check. Returns `{ "data": { "status": "ready" } }` or `unavailable`. Node checks the private Python health endpoint with a three-second timeout. Unavailable recognition does not disable manual ingredient entry or the rest of the app. No model paths or credentials are exposed.
+
 ## POST /api/recognition
 
 Body: raw JPEG or PNG bytes, not JSON or multipart. `Content-Type: image/jpeg` or `image/png`. Maximum 10 MiB; Python additionally validates actual decoded format and a 20-megapixel limit. EXIF orientation is applied before inference and coordinates refer to that oriented image. No files are persisted.
@@ -22,6 +26,8 @@ Success example (illustrative JSON contract, not an accuracy test result):
 ```
 
 `box` is `[x_min, y_min, x_max, y_max]` in image pixels. `detections: []` is a successful result, not an error. Inference uses 640px input, threshold 0.45, class-agnostic NMS with IoU threshold 0.5, at most 50 boxes. Boxes are model proposals; they may overlap or misclassify.
+
+Node caps upstream JSON at 64 KiB and validates image dimensions, canonical names, finite scores, in-bounds nonempty boxes, and review provenance before forwarding results. Malformed results return 502 and cannot change inventory.
 
 Local CLIP ViT-B/32 reviews the crops against the ingredient vocabulary. Strong cross-category suggestions and eligible bowl/paper-bag proposals return `confidence: null`, `review_required: true`, `method: "yolo-world+clip"`, the original `detector_name` and `detector_confidence`, plus `verification_similarity` and `verification_margin`. These cosine similarities are not probabilities. The old label's detection score must not be displayed as confidence in the new name. Unchanged food proposals have `method: "yolo-world"`. Containers already containing detected food are excluded to avoid counting the container again. Every suggestion still requires user confirmation.
 

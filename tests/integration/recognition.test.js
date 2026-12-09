@@ -19,11 +19,15 @@ test('Photo recognition proxy and shared inventory confirmation', { timeout: 240
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
   // Explicit transport fixture, NOT evidence of real model accuracy.
+  let fixtureResult = { data: { source: 'model', model: 'TEST-FIXTURE', image: { width: 10, height: 10 }, detections: [] } };
   const fixture = createServer(async (req, res) => {
+    if (req.url === '/health') {
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ status: 'ready' })); return;
+    }
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     assert.equal(Buffer.concat(chunks).toString(), 'fixture-image');
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ data: { source: 'model', model: 'TEST-FIXTURE', image: { width: 10, height: 10 }, detections: [] } }));
+    res.end(JSON.stringify(fixtureResult));
   });
   fixture.listen(0, '127.0.0.1'); await once(fixture, 'listening');
   const oldUrl = process.env.RECOGNITION_URL;
@@ -68,6 +72,8 @@ test('Photo recognition proxy and shared inventory confirmation', { timeout: 240
   });
 
   await t.test('protects uploads and rejects unsupported, empty and oversized input', async () => {
+    assert.equal((await request('/api/recognition/health')).status, 401);
+    assert.equal((await request('/api/recognition/health', 'GET', undefined, alice.cookie)).body.data.status, 'ready');
     assert.equal((await request('/api/recognition', 'POST', undefined)).status, 401);
     assert.equal((await request('/api/recognition', 'POST', 'text', alice.cookie, { 'Content-Type': 'text/plain' })).status, 415);
     assert.equal((await request('/api/recognition', 'POST', '', alice.cookie, { 'Content-Type': 'image/png' })).status, 400);
@@ -75,7 +81,13 @@ test('Photo recognition proxy and shared inventory confirmation', { timeout: 240
     assert.equal((await request('/api/recognition', 'POST', 'fixture-image', alice.cookie, { 'Content-Type': 'image/png', Origin: 'https://other.example' })).status, 403);
     const result = await request('/api/recognition', 'POST', 'fixture-image', alice.cookie, { 'Content-Type': 'image/png' });
     assert.equal(result.status, 200); assert.deepEqual(result.body.data.detections, []);
+    const validResult = fixtureResult;
+    fixtureResult = { data: { ...validResult.data, detections: [{ name: 'egg', confidence: 2, box: [0, 0, 1, 1] }] } };
+    assert.equal((await request('/api/recognition', 'POST', 'fixture-image', alice.cookie, { 'Content-Type': 'image/png' })).status, 502);
+    assert.equal(await db.collection('inventory_items').countDocuments({ user_id: alice.body.data._id }), 0);
+    fixtureResult = validResult;
     process.env.RECOGNITION_URL = 'http://127.0.0.1:1';
+    assert.equal((await request('/api/recognition/health', 'GET', undefined, alice.cookie)).body.data.status, 'unavailable');
     assert.equal((await request('/api/recognition', 'POST', 'fixture-image', alice.cookie, { 'Content-Type': 'image/png' })).status, 503);
   });
   const payload = { batch_id: randomUUID(), items: [{ ingredient_id: egg._id, quantity: 100 }, { ingredient_id: egg._id, quantity: 200 }] };
