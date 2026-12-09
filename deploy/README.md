@@ -52,8 +52,10 @@ suggestions must appear in the user's inventory before deployment is complete.
 
 ## Maintain and stop
 
-After updating the checkout, rebuild with `sudo docker compose up -d --build`.
-The vocabulary is prepared during the recognition image build. Keep the
+Use the [copy-and-paste Cloud Shell update commands](../README.md#update-the-live-deployment)
+to back up the original deployment files, switch to `main`, pull the latest
+code, and rebuild the services. The vocabulary is prepared during the
+recognition image build. Keep the
 application at one instance because realtime notification subscribers are
 currently held in process memory.
 

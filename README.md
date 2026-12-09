@@ -92,6 +92,59 @@ The current deployment runs continuously; automatic idle shutdown and wake-on-vi
 
 See [deployment and maintenance instructions](deploy/README.md) for setup, health checks, data persistence, stopping the VM, and the verified live source revision. Deployment updates are manual; a push to GitHub does not automatically redeploy the website.
 
+### Update the live deployment
+
+1. Commit your changes and push them to this repository’s **`main`** branch.
+2. Open [Azure Portal](https://portal.azure.com/), launch **Cloud Shell**, and select **Bash**.
+3. Copy and run this entire block in Cloud Shell:
+
+```bash
+az account set --subscription e4012a84-b33a-4887-9e76-4e7fadc134b7
+
+az vm run-command invoke \
+  --resource-group friends-fridge-student \
+  --name friends-fridge \
+  --command-id RunShellScript \
+  --scripts '
+set -eu
+cd /opt/friends-fridge
+
+git stash push --include-untracked \
+  -m "Backup deployment configuration" -- .dockerignore deploy
+
+git switch main
+git pull --ff-only origin main
+
+after_pull_commit=$(git rev-parse --short HEAD)
+cd deploy
+docker compose up -d --build --wait --wait-timeout 300
+docker compose restart caddy
+docker compose ps
+printf "Deployed commit: %s\n" "$after_pull_commit"
+' \
+  --query "value[].message" \
+  --output tsv
+```
+
+The backup step handles the deployment files originally copied onto the VM;
+`git switch main` moves the checkout from its original pinned revision onto the
+update branch. With the current Compose configuration, the update retains
+`deploy/.env` and the MongoDB data volume. Model/dependency changes can take
+several minutes to build, and the website may be briefly unavailable during
+service restarts.
+
+After the command finishes, check the public API from Cloud Shell:
+
+```bash
+curl --fail https://friendsfridge-rqc-20261208.denmarkeast.cloudapp.azure.com/api/health
+```
+
+A successful response contains `"status":"ok"`. Confirm that the deployment
+output lists the expected commit and healthy services, then open the website
+and hard-refresh the browser. Try Photo Recognition after changing model or
+recognition code. These commands update the existing student VM and its
+containers; keep the subscription’s spending limit enabled.
+
 ## Testing
 
 Run the Node application and database tests:
