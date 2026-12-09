@@ -8,11 +8,12 @@ try {
   await initializeDatabase(db);
   server = createApp(client, db);
   const port = Number(process.env.PORT || 3000);
+  const host = process.env.HOST || '127.0.0.1';
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
+    server.listen(port, host, resolve);
   });
-  console.log(`App running at http://127.0.0.1:${server.address().port}`);
+  console.log(`App running at http://${host}:${server.address().port}`);
 } catch (error) { await client.close(); throw error; }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
