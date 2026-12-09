@@ -1,0 +1,14 @@
+FROM python:3.11-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 YOLO_DEVICE=cpu
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 ca-certificates && rm -rf /var/lib/apt/lists/*
+# Use CPU wheels to avoid downloading CUDA libraries on this CPU-only VM.
+RUN pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cpu
+COPY services/recognition/requirements.txt /tmp/requirements.txt
+RUN sed '/^torch==/d; /^torchvision==/d' /tmp/requirements.txt > /tmp/requirements-cpu.txt && pip install -r /tmp/requirements-cpu.txt
+COPY shared ./shared
+COPY services/recognition ./services/recognition
+RUN python services/recognition/setup_model.py
+RUN useradd --create-home recognition && chown -R recognition:recognition /app
+USER recognition
+CMD ["python", "-m", "uvicorn", "app:app", "--app-dir", "services/recognition", "--host", "127.0.0.1", "--port", "8001", "--workers", "1"]

@@ -1,0 +1,67 @@
+name: friends-fridge
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+services:
+  mongo:
+    image: mongo:8.0
+    network_mode: host
+    command: [mongod, --replSet, rs0, --bind_ip, 127.0.0.1, --wiredTigerCacheSizeGB, "0.25"]
+    restart: unless-stopped
+    logging: *logging
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: [CMD-SHELL, "mongosh --quiet --eval 'try { if (rs.status().ok !== 1) quit(1) } catch (e) { if (rs.initiate({_id: \"rs0\", members: [{_id: 0, host: \"localhost:27017\"}]}).ok !== 1) quit(1) }'"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    network_mode: host
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+      MONGODB_DB: friends_fridge
+      RECOGNITION_URL: http://127.0.0.1:8001
+    depends_on:
+      mongo:
+        condition: service_healthy
+    command: [sh, -c, "npm run db:init && npm run db:seed && npm run db:seed:recipes && exec node server.js"]
+  recognition:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.recognition
+    network_mode: host
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=10)"]
+      start_period: 180s
+      interval: 30s
+      timeout: 15s
+      retries: 5
+  caddy:
+    image: caddy:2
+    network_mode: host
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      SITE_HOST: ${SITE_HOST:?Set SITE_HOST to the VM DNS hostname}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+volumes:
+  mongo_data:
+  caddy_data:
+  caddy_config:

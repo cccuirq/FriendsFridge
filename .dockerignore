@@ -1,0 +1,10 @@
+.git
+.env
+.local
+.venv
+node_modules
+**/__pycache__
+**/.pytest_cache
+services/recognition/.cache
+*.pt
+*.onnx
