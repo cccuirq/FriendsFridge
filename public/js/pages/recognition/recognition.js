@@ -1,3 +1,11 @@
+// Parse decimal units without floating-point multiplication/rounding.
+export function quantityHundredths(value) {
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  const exact = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+  return exact > 0n && exact <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(exact) : null;
+}
+
 export function createRecognitionPage(root, { api }) {
   const $ = (selector) => root.querySelector(selector);
   let catalog = [];
@@ -6,6 +14,8 @@ export function createRecognitionPage(root, { api }) {
   let detections = [];
   let rows = [];
   let version = 0;
+  let catalogVersion = 0;
+  let serviceVersion = 0;
   let busy = false;
   let submitted = false;
   let recognized = false;
@@ -15,8 +25,10 @@ export function createRecognitionPage(root, { api }) {
   const ingredient = (name) => catalog.find((item) => item.name.toLowerCase() === name.trim().toLowerCase());
 
   function controls() {
-    $('[data-upload]').disabled = busy || Boolean(pending);
-    $('[data-recognize]').disabled = busy || !file || recognized || submitted || Boolean(pending);
+    const draft = rows.length > 0 && !submitted;
+    $('[data-upload]').disabled = busy || draft || Boolean(pending);
+    $('[data-recognize]').disabled = busy || !file || !catalog.length || draft || recognized || submitted || Boolean(pending);
+    $('[data-draft-help]').hidden = !draft;
     $('[data-new]').disabled = busy || Boolean(pending);
     $('[data-add]').disabled = busy || submitted || Boolean(pending) || !catalog.length || rows.length >= 50;
     $('[data-confirm]').disabled = busy || submitted || !rows.length || !catalog.length;
@@ -65,12 +77,18 @@ export function createRecognitionPage(root, { api }) {
         row.name = name.value;
         if (previous !== ingredient(row.name)?.default_unit) { row.quantity = ''; quantity.value = ''; }
         updateUnit();
+        name.removeAttribute('aria-invalid');
       });
-      quantity.addEventListener('input', () => { row.quantity = quantity.value; });
-      const reviewNote = row.reviewedFrom?.length ? ` · Visual check suggested ${row.originalName} from ${row.reviewedFrom.join(', ')}; confirm the name` : '';
+      quantity.addEventListener('input', () => { row.quantity = quantity.value; quantity.removeAttribute('aria-invalid'); });
+      const reviewNote = row.reviewedFrom?.length ? ' · Suggested name needs your review' : '';
       node.querySelector('[data-confidence]').textContent = row.count == null ? 'Manually added'
-        : `${row.confidence == null ? 'Name suggested by visual check' : `Original model suggestion: ${row.originalName} · ${Math.round(row.confidence * 100)}% highest detection confidence`} · ${row.count} detection(s)${reviewNote}${row.needsReview ? ' · Check names and counts carefully' : ''}`;
-      node.querySelector('button').addEventListener('click', () => { rows.splice(index, 1); renderRows(); });
+        : `${row.originalName} · ${row.count} detected region(s)${row.confidence == null ? '' : ` · ${Math.round(row.confidence * 100)}% highest detector score`}${reviewNote}${row.needsReview ? ' · Check names and counts carefully' : ''}`;
+      node.querySelector('button').setAttribute('aria-label', `Remove ingredient ${index + 1}`);
+      node.querySelector('button').addEventListener('click', () => {
+        rows.splice(index, 1); renderRows();
+        const next = $('[data-rows]').children[Math.min(index, rows.length - 1)];
+        (next?.querySelector('input') || $('[data-add]')).focus();
+      });
       $('[data-rows]').append(node);
     });
     $('[data-empty]').hidden = Boolean(rows.length);
@@ -87,33 +105,46 @@ export function createRecognitionPage(root, { api }) {
       $('[data-upload-name]').textContent = 'No file chosen';
     }
     $('[data-saved]').hidden = true;
+    $('[data-discard]').hidden = true;
     status('Choose a photo, or add ingredients manually. Nothing is saved until you confirm.');
     draw(); renderRows();
   }
 
   async function loadCatalog() {
-    const current = version;
+    const current = ++catalogVersion;
     try {
       const result = await api('/api/ingredients');
-      if (current !== version) return;
+      if (current !== catalogVersion) return;
       catalog = result;
       $('[data-catalog]').replaceChildren(...catalog.map((item) => {
         const option = document.createElement('option'); option.value = item.name; return option;
       }));
       $('[data-retry]').hidden = Boolean(catalog.length);
-      if (!catalog.length) status('Ingredient list is empty. Run npm run db:seed, then reload the ingredient list.');
+      if (!catalog.length) status('The ingredient list is not available yet. Please try reloading it or contact the site owner.');
       renderRows();
     } catch (error) {
-      if (current !== version) return;
+      if (current !== catalogVersion) return;
       status(error.message); $('[data-retry]').hidden = false;
     }
   }
 
+  async function checkService() {
+    const current = ++serviceVersion;
+    $('[data-service-retry]').disabled = true;
+    $('[data-service]').textContent = 'Checking photo recognition availability…';
+    try {
+      const result = await api('/api/recognition/health');
+      if (current === serviceVersion) $('[data-service]').textContent = result.status === 'ready'
+        ? 'Photo recognition is ready. You can also add ingredients manually.'
+        : 'Photo recognition is temporarily unavailable. You can still add ingredients manually.';
+    } catch {
+      if (current === serviceVersion) $('[data-service]').textContent = 'Cannot reach photo recognition. You can still add ingredients manually.';
+    } finally { if (current === serviceVersion) $('[data-service-retry]').disabled = false; }
+  }
+
   $('[data-upload]').addEventListener('change', async (event) => {
     const selected = event.target.files[0];
-    if (!selected) return;
-    clear(false);
-    $('[data-upload-name]').textContent = selected.name;
+    if (!selected || busy || pending || (rows.length && !submitted)) return;
     if (!/\.(jpe?g|png)$/i.test(selected.name) || !['image/jpeg', 'image/png'].includes(selected.type)) return status('Choose a JPG, JPEG or PNG image.');
     if (!selected.size || selected.size > 10 * 1024 * 1024) return status('Choose a non-empty image no larger than 10 MB.');
     const current = version;
@@ -122,14 +153,20 @@ export function createRecognitionPage(root, { api }) {
       const decoded = await createImageBitmap(selected, { imageOrientation: 'from-image' });
       if (current !== version) { decoded.close(); return; }
       if (decoded.width * decoded.height > 20_000_000) { decoded.close(); throw new Error('Choose an image up to 20 megapixels.'); }
-      bitmap = decoded; file = selected;
+      // Decode successfully before replacing the previous photo or result.
+      bitmap?.close(); bitmap = decoded; file = selected;
+      rows = []; detections = []; recognized = false; submitted = false;
+      batchId = crypto.randomUUID();
+      $('[data-saved]').hidden = true;
+      $('[data-upload-name]').textContent = selected.name;
+      renderRows();
       draw(); status(`${selected.name} is ready. Click Recognize Ingredients.`);
     } catch { if (current === version) status('Cannot read this image. Use a valid JPG or PNG up to 20 megapixels.'); }
     finally { if (current === version) { busy = false; controls(); } }
   });
 
   $('[data-recognize]').addEventListener('click', async () => {
-    if (busy || !file || recognized || submitted || pending) return;
+    if (busy || !file || !catalog.length || rows.length || recognized || submitted || pending) return;
     const current = version;
     busy = true; controls(); status('Recognizing ingredients… This may take a moment on CPU.');
     try {
@@ -156,7 +193,7 @@ export function createRecognitionPage(root, { api }) {
   });
 
   $('[data-add]').addEventListener('click', () => {
-    if (busy || submitted || pending || rows.length >= 50) return;
+    if (busy || submitted || pending || !catalog.length || rows.length >= 50) return;
     rows.push({ name: '', quantity: '' }); renderRows();
     $('[data-rows]').lastElementChild.querySelector('input').focus();
   });
@@ -165,13 +202,15 @@ export function createRecognitionPage(root, { api }) {
     if (busy || submitted || !rows.length) return;
     if (!pending) {
       const items = [];
-      for (const row of rows) {
+      for (const [index, row] of rows.entries()) {
+        const invalid = (field, message) => {
+          const input = $('[data-rows]').children[index].querySelector(`[name="${field}"]`);
+          input.setAttribute('aria-invalid', 'true'); input.focus(); status(message);
+        };
         const selected = ingredient(row.name);
-        if (!selected) return status(`Choose a listed ingredient for "${row.name || 'the empty row'}". New dictionary entries must be agreed with the inventory team.`);
-        if (!/^\d+(\.\d{1,2})?$/.test(row.quantity)) return status('Enter a positive quantity with at most two decimal places for every ingredient.');
-        const [whole, fraction = ''] = row.quantity.split('.');
-        const quantity = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-        if (!Number.isSafeInteger(quantity) || quantity <= 0) return status('Enter a valid positive quantity for every ingredient.');
+        if (!selected) return invalid('ingredient', `Choose an ingredient from the suggestions for "${row.name || 'the empty row'}".`);
+        const quantity = quantityHundredths(row.quantity);
+        if (quantity === null) return invalid('quantity', `Enter a positive quantity with at most two decimal places for ${selected.name}.`);
         items.push({ ingredient_id: selected._id, quantity });
       }
       pending = { batch_id: batchId, items };
@@ -191,7 +230,21 @@ export function createRecognitionPage(root, { api }) {
       status(pending ? `${error.message} Retry the same confirmation to safely check/save this batch.` : error.message);
     } finally { if (current === version) { busy = false; controls(); } }
   });
-  $('[data-new]').addEventListener('click', () => { clear(); loadCatalog(); });
+  $('[data-new]').addEventListener('click', () => {
+    if (busy || pending) return;
+    if (rows.length && !submitted) {
+      $('[data-discard]').hidden = false; $('[data-discard-no]').focus();
+    } else { clear(); loadCatalog(); }
+  });
+  $('[data-discard-yes]').addEventListener('click', () => {
+    if (busy || pending) return;
+    clear(); loadCatalog(); $('[data-upload]').focus();
+  });
+  $('[data-discard-no]').addEventListener('click', () => { $('[data-discard]').hidden = true; $('[data-new]').focus(); });
+  window.addEventListener('beforeunload', (event) => {
+    if (pending || (rows.length && !submitted)) { event.preventDefault(); event.returnValue = ''; }
+  });
   $('[data-retry]').addEventListener('click', loadCatalog);
-  return { open: loadCatalog, reset() { clear(); catalog = []; $('[data-catalog]').replaceChildren(); controls(); } };
+  $('[data-service-retry]').addEventListener('click', checkService);
+  return { open() { loadCatalog(); checkService(); }, reset() { catalogVersion++; serviceVersion++; clear(); catalog = []; $('[data-catalog]').replaceChildren(); controls(); } };
 }

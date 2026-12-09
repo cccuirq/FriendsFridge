@@ -1,6 +1,7 @@
 import { HttpError, fields, json, readJson, uuid } from '../../utils/http.js';
 import { inventoryRepository } from '../inventory/repository.js';
 import { recognitionIngredients } from '../../../shared/recognition-ingredients.js';
+import { modelJson, validateRecognitionResult } from './result.js';
 
 const maxBytes = 10 * 1024 * 1024;
 
@@ -24,15 +25,22 @@ async function recognize(request) {
   } catch (error) {
     throw new HttpError(503, 'RECOGNITION_UNAVAILABLE', error.name === 'TimeoutError'
       ? 'Recognition timed out. Try a smaller image or add ingredients manually.'
-      : 'Recognition service is unavailable. Start the Python service or add ingredients manually.');
+      : 'Photo recognition is temporarily unavailable. Please try again later or add ingredients manually.');
   }
   let result;
-  try { result = await response.json(); }
+  try { result = await modelJson(response); }
   catch { throw new HttpError(502, 'INVALID_RECOGNITION_RESPONSE', 'Recognition service returned an invalid response.'); }
   if (!response.ok) throw new HttpError([400, 413, 415, 503].includes(response.status) ? response.status : 502,
-    result.error?.code || 'RECOGNITION_FAILED', result.error?.message || 'Recognition failed. Please try again.');
-  if (result.data?.source !== 'model' || !Array.isArray(result.data.detections)) throw new HttpError(502, 'INVALID_RECOGNITION_RESPONSE', 'Recognition service returned an invalid response.');
-  return result.data;
+    result?.error?.code || 'RECOGNITION_FAILED', result?.error?.message || 'Recognition failed. Please try again.');
+  return validateRecognitionResult(result?.data);
+}
+
+async function recognitionHealth() {
+  try {
+    const response = await fetch(new URL('/health', process.env.RECOGNITION_URL || 'http://127.0.0.1:8001'), { signal: AbortSignal.timeout(3000) });
+    const result = await modelJson(response);
+    return { status: response.ok && result?.status === 'ready' ? 'ready' : 'unavailable' };
+  } catch { return { status: 'unavailable' }; }
 }
 
 function batchInput(body) {
@@ -54,7 +62,9 @@ function batchInput(body) {
 export function recognitionRoutes(client, db) {
   const inventory = inventoryRepository(client, db);
   return async (request, response, path, actorId) => {
-    if (path === '/api/recognition' && request.method === 'POST') {
+    if (path === '/api/recognition/health' && request.method === 'GET') {
+      json(response, 200, { data: await recognitionHealth() });
+    } else if (path === '/api/recognition' && request.method === 'POST') {
       json(response, 200, { data: await recognize(request) });
     } else if (path === '/api/recognition/ingredients' && request.method === 'GET') {
       const candidates = new Set(recognitionIngredients.map((item) => item.name));

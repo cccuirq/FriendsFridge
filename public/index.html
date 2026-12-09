@@ -195,6 +195,10 @@
       <section id="recognition-page" class="page" aria-labelledby="recognition-title" hidden>
         <h1 id="recognition-title" tabindex="-1">Photo Recognition</h1>
         <p class="muted">Snap your groceries. Review the suggestions. Stock your fridge.</p>
+        <div class="recognition-service">
+          <p data-service role="status" aria-live="polite">Checking photo recognition availability…</p>
+          <button data-service-retry type="button" class="secondary">Check again</button>
+        </div>
         <div class="card recognition-panel">
           <h2>1. Choose a photo</h2>
           <label for="ingredient-photo">Ingredient photo</label>
@@ -204,17 +208,26 @@
             <span data-upload-name class="photo-file-name" aria-hidden="true">No file chosen</span>
           </div>
           <p id="photo-file-help" class="muted">JPG or PNG · up to 10 MB and 20 megapixels. Photos are processed in memory and are not saved.</p>
+          <p class="muted">For clearer results, use good light and keep whole ingredients visible. Check overlapping items and packaged foods carefully.</p>
           <canvas data-preview class="recognition-preview" role="img" aria-label="Uploaded photo with suggested ingredient detection boxes" hidden></canvas>
           <div class="actions">
             <button data-recognize type="button" disabled>Recognize Ingredients</button>
             <button data-new type="button" class="secondary">Start New Photo</button>
+          </div>
+          <div data-discard hidden>
+            <p>Discard this unsaved ingredient list and choose a new photo?</p>
+            <div class="actions">
+              <button data-discard-yes type="button" class="secondary">Discard and start new</button>
+              <button data-discard-no type="button">Keep editing</button>
+            </div>
           </div>
         </div>
         <p data-status class="recognition-status" role="status" aria-live="polite">Choose a photo, or add ingredients manually. Nothing is saved until you confirm.</p>
         <button data-retry type="button" class="secondary" hidden>Reload ingredient list</button>
         <form data-confirm-form class="card recognition-panel">
           <h2>2. Review and confirm</h2>
-          <p class="muted">Correct names using the shared ingredient list. Check counts; enter grams (g) or millilitres (ml) yourself. The photo cannot measure weight or volume. Adding increases any existing stock.</p>
+          <p class="muted">Correct names using the shared ingredient list. Check counts; enter grams (g) or millilitres (ml) yourself. The photo cannot measure weight or volume. Adding increases any existing stock. Your draft stays here when you visit another page; it is not saved until you confirm.</p>
+          <p data-draft-help class="muted" hidden>Finish this list, or use Start New Photo to discard it before uploading or recognizing another photo.</p>
           <datalist id="recognition-catalog" data-catalog></datalist>
           <div data-rows></div>
           <p data-empty class="muted">No ingredients to review yet.</p>

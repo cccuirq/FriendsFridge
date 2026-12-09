@@ -12,6 +12,11 @@
   --mint: #d2efdb;
 }
 .recognition-panel { margin-bottom: 22px; }
+.recognition-service { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.recognition-service p { flex: 1 1 220px; margin: 0; }
+.recognition-row input[aria-invalid="true"] { border: 2px solid #9d3220; }
+.recognition-row small { overflow-wrap: anywhere; }
+#recognition-page [data-discard] { border-top: 1px solid var(--line); margin-top: 16px; }
 #recipe-photo-help { margin: 12px 0 20px; }
 .recipe-photo-preview { display: block; width: min(100%, 360px); max-height: 240px; object-fit: contain; margin: 0 0 16px; border-radius: 10px; }
 #recipe-photo-remove { display: flex; width: fit-content; margin: 0 0 24px; }
@@ -329,6 +334,7 @@ dialog .actions { justify-content: flex-end; }
 }
 @media (max-width: 540px) {
   .recognition-row { grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr); }
+  .recognition-panel .actions > button { max-width: 100%; white-space: normal; }
 }
 
 .inventory-page { max-width: 840px; }
