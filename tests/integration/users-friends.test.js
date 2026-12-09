@@ -100,12 +100,18 @@ test('User & Friends HTTP workflows', { timeout: 240000 }, async (t) => {
     assert.equal((await alice.request('/api/users/me', 'PATCH', { email: 'BOB@EXAMPLE.COM', display_name: 'Should not save' })).status, 409);
     assert.deepEqual((await alice.request('/api/users/me')).body.data, before);
   });
-  await t.test('friend requests enforce pair uniqueness and recipient authorization', async () => {
+  await t.test('friend requests enforce pair uniqueness and recipient authorization', async (t) => {
     assert.equal((await alice.request('/api/friends/requests', 'POST', { user_id: aliceId })).status, 400);
     assert.equal((await alice.request('/api/friends/requests', 'POST', { user_id: randomUUID() })).status, 404);
     assert.equal((await alice.request('/api/friends/requests', 'POST', { user_id: 'bad' })).status, 400);
+    const stream = await fetch(base + '/api/friends/conversations/events', { headers: { Cookie: alice.cookie }, signal: AbortSignal.timeout(10000) });
+    const reader = stream.body.getReader();
+    t.after(() => reader.cancel().catch(() => {}));
+    const decoder = new TextDecoder();
+    assert.match(decoder.decode((await reader.read()).value), /: connected/);
     const results = await Promise.all([alice.request('/api/friends/requests', 'POST', { user_id: bobId }), bob.request('/api/friends/requests', 'POST', { user_id: aliceId })]);
     assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+    assert.match(decoder.decode((await reader.read()).value), /data: \{\}/);
     const relation = await db.collection('friendships').findOne({}); relationId = relation._id;
     assert.deepEqual((await alice.request('/api/users?q=bo&invitable=1')).body.data, []);
     assert.deepEqual((await bob.request('/api/users?q=al&invitable=1')).body.data, []);
@@ -118,6 +124,7 @@ test('User & Friends HTTP workflows', { timeout: 240000 }, async (t) => {
     assert.equal((await eve.request(`/api/friends/requests/${relationId}`, 'PATCH', { status: 'accepted' })).status, 404);
     assert.equal((await recipient.request(`/api/friends/requests/${relationId}`, 'PATCH', { status: 'removed' })).status, 400);
     assert.equal((await recipient.request(`/api/friends/requests/${relationId}`, 'PATCH', { status: 'declined' })).status, 200);
+    assert.match(decoder.decode((await reader.read()).value), /data: \{\}/);
     assert.equal((await alice.request('/api/friends')).body.data.length, 0);
   });
   await t.test('reapplies, accepts, lists both sides, removes and reapplies again', async () => {

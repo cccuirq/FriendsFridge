@@ -65,6 +65,7 @@ let directoryTimer;
 let activityStream;
 let unreadPeers = new Set();
 let unreadRevision = 0;
+let pendingInvites = false;
 const messageTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 // Cookies are shared by tabs, so discard old account screens after a switch.
@@ -157,6 +158,7 @@ function showAccount(user) {
   activityStream?.close();
   activityStream = null;
   unreadPeers = new Set();
+  pendingInvites = false;
   renderUnread();
   $('#conversation-messages').replaceChildren();
   $('#conversation-form').reset();
@@ -417,11 +419,20 @@ function conversationUrl(peerId) {
 
 function renderUnread() {
   for (const dot of document.querySelectorAll('[data-unread-summary]')) {
-    dot.hidden = !unreadPeers.size;
+    dot.hidden = !unreadPeers.size && !pendingInvites;
+    dot.setAttribute('aria-label', [unreadPeers.size && 'Unread messages', pendingInvites && 'Pending friend invitations'].filter(Boolean).join(', ') || 'Friends notifications');
   }
   for (const dot of document.querySelectorAll('[data-unread-peer]')) {
     dot.hidden = !unreadPeers.has(dot.dataset.unreadPeer);
   }
+}
+
+function renderInvites(hasInvites) {
+  pendingInvites = hasInvites;
+  $('#invite-dot').hidden = !hasInvites;
+  if (hasInvites) $('#invitations-link').setAttribute('aria-label', 'Invites, pending invitations');
+  else $('#invitations-link').removeAttribute('aria-label');
+  renderUnread();
 }
 
 async function loadUnread() {
@@ -589,9 +600,7 @@ async function loadList(type, append = false, preservePages = false) {
     emptyList(target, emptyMessages[type]);
     $('#' + type + '-more').hidden = !hasMore;
     if (type === 'incoming' && !append) {
-      $('#invite-dot').hidden = !rows.length;
-      if (rows.length) $('#invitations-link').setAttribute('aria-label', 'Invites, pending invitations');
-      else $('#invitations-link').removeAttribute('aria-label');
+      renderInvites(Boolean(rows.length));
     }
   } finally {
     if (manual && invitationManualLoads[type] === manual) delete invitationManualLoads[type];
